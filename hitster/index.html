@@ -162,6 +162,8 @@
   }
   .zweit:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   .zweit[hidden] { display: none; }
+  .zweit:disabled { opacity: 0.45; cursor: not-allowed; }
+  .zweit.ganz { width: 100%; margin-top: 0.6rem; padding: 0.5rem 1rem; font-size: 1rem; }
   @media (prefers-reduced-motion: reduce) {
     #knopf { transition: none; }
   }
@@ -181,6 +183,7 @@ abspielen</button>
     <label for="dauer"><span>Abspielzeit</span><output id="dauerAnzeige" for="dauer">2 Sekunden</output></label>
     <input id="dauer" type="range" min="1" max="5" step="1" value="2" aria-valuetext="2 Sekunden">
     <div class="skala" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+    <button id="ganzKnopf" class="zweit ganz" type="button" disabled>Gesamtes Sample abspielen</button>
   </div>
   <p id="hinweis" role="status" aria-live="polite"></p>
   <button id="scanKnopf" class="zweit" type="button" hidden>Karten scannen</button>
@@ -215,6 +218,7 @@ abspielen</button>
   var video    = document.getElementById('sucher');
   var knopf    = document.getElementById('knopf');
   var scanKnopf = document.getElementById('scanKnopf');
+  var ganzKnopf = document.getElementById('ganzKnopf');
   var ring     = document.getElementById('fortschritt');
   var hinweis  = document.getElementById('hinweis');
   var reduziert = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -250,7 +254,9 @@ abspielen</button>
   var zustand = 'bereit';        // bereit | scannt | wartet | spielt
   var scanModus = false;
   var sitzung = 0;               // wird bei jedem Start/Abbruch erhöht, entwertet alte Timer
-  var url = '';
+  var url = direktUrl;           // zuletzt gewählter Song (für „Gesamtes Sample")
+  var ganz = false;              // true: Song bis zum Ende des Samples spielen
+  var verz = VERZOEGERUNG_MS;    // Wartezeit des laufenden Starts
   var ausweichend = false;
   var timerFreigabe = null, timerFrist = null, timerAusweichen = null, timerTakt = null;
   var startZeit = 0;
@@ -263,6 +269,7 @@ abspielen</button>
 
   function beschriften() {
     var aktiv = zustand === 'wartet' || zustand === 'spielt';
+    ganzKnopf.disabled = !url || ganz;
     scheibe.classList.toggle('scannt', zustand === 'scannt');
     knopf.textContent = zustand === 'bereit' ? (direktUrl ? 'Song\nabspielen' : 'Karte\nscannen') : 'Stopp';
     knopf.disabled = zustand === 'bereit' && (listeFehlt || (!direktUrl && !kannScannen));
@@ -319,6 +326,7 @@ abspielen</button>
     kameraStoppen();
     if (A) { A.pause(); A.removeAttribute('src'); A.load(); }
     ausweichend = false;
+    ganz = false;
     ring.style.transition = 'none';
     ring.style.strokeDashoffset = '100';
     ring.style.opacity = '0';
@@ -346,7 +354,7 @@ abspielen</button>
     ausweichend = true;
     clearTimeout(timerFrist);
     if (A) A.pause();
-    var rest = Math.max(0, VERZOEGERUNG_MS - (performance.now() - startZeit));
+    var rest = Math.max(0, verz - (performance.now() - startZeit));
     timerAusweichen = setTimeout(function () { location.href = url; }, rest);
   }
 
@@ -366,8 +374,11 @@ abspielen</button>
     timerTakt = setInterval(function () {
       if (mine !== sitzung || zustand !== 'spielt') return;
       var gespielt = (a.currentTime - ab) * 1000;
-      if (gespielt >= dauer) { beenden(); return; }
-      ring.style.strokeDashoffset = String(Math.max(0, 100 * gespielt / dauer));
+      // „Gesamtes Sample": bis zum Ende spielen (das Ende meldet das Audio-Element selbst)
+      var laenge = dauer;
+      if (ganz) laenge = isFinite(a.duration) && a.duration > 0 ? a.duration * 1000 : 30000;
+      else if (gespielt >= dauer) { beenden(); return; }
+      ring.style.strokeDashoffset = String(Math.min(100, Math.max(0, 100 * gespielt / laenge)));
     }, 30);
 
     if (a.paused) {
@@ -379,10 +390,13 @@ abspielen</button>
     }, START_FRIST_MS);
   }
 
-  function starten(songUrl) {
+  // sofortGanz: ganzes Sample ohne Wartezeit (Knopf „Gesamtes Sample abspielen")
+  function starten(songUrl, sofortGanz) {
     hinweis.textContent = '';
     var mine = ++sitzung;
     url = songUrl;
+    ganz = !!sofortGanz;
+    verz = sofortGanz ? 0 : VERZOEGERUNG_MS;
     zustand = 'wartet';
     ausweichend = false;
     beschriften();
@@ -397,8 +411,8 @@ abspielen</button>
 
     startZeit = performance.now();
     ring.style.opacity = '1';
-    ringSetzen(0, VERZOEGERUNG_MS);
-    timerFreigabe = setTimeout(function () { freigeben(mine); }, VERZOEGERUNG_MS);
+    ringSetzen(0, verz);
+    timerFreigabe = setTimeout(function () { freigeben(mine); }, verz);
   }
 
   /* ---------- Scanner ---------- */
@@ -497,6 +511,15 @@ abspielen</button>
     } else {
       beenden();
     }
+  });
+
+  // Erkennt niemand den Song: dasselbe Sample ganz anhören.
+  // Läuft gerade das kurze Stück, geht es einfach weiter; sonst startet der zuletzt gespielte Song sofort.
+  ganzKnopf.addEventListener('click', function () {
+    if (zustand === 'wartet' || zustand === 'spielt') { ganz = true; beschriften(); return; }
+    if (!url) return;
+    if (zustand === 'scannt') kameraStoppen();
+    starten(url, true);
   });
 
   scanKnopf.addEventListener('click', function () {
