@@ -207,6 +207,8 @@ abspielen</button>
   // false: In diesem Fall erscheint stattdessen eine Fehlermeldung.
   var AUSWEICHEN_ERLAUBT = true;
   var BASIS = 'https://audio-ssl.itunes.apple.com/itunes-assets/';
+  // Amazon-Karten: ?a=B0XXXXXXXX (Amazon-ID) -> Amazon-Sample. Jeder Wert mit mehr als 4 Zeichen gilt als Amazon-ID.
+  var AMAZON_BASIS = 'https://music.amazon.de/getSampleTrack/a=';
   var STILLE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
   // Kartennummer -> Pfad des iTunes-Samples (ohne gemeinsamen Anfang BASIS), aus songs.js.
@@ -242,11 +244,15 @@ abspielen</button>
     regler.setAttribute('aria-valuetext', text);
   }
 
+  // Erkennt automatisch die Art des Links:
+  //  - mehr als 4 Zeichen (nur Buchstaben/Ziffern, z. B. B0XXXXXXXX) -> Amazon-Sample (kein Eintrag in songs.js nötig)
+  //  - 3-4 Ziffern -> iTunes-Sample aus songs.js
   function urlZuNummer(nr) {
+    if (/^[0-9A-Z]{5,20}$/i.test(nr)) return AMAZON_BASIS + nr.toUpperCase();
     return /^[0-9]{3,4}$/.test(nr) && Object.prototype.hasOwnProperty.call(SAMPLES, nr) ? BASIS + SAMPLES[nr] : '';
   }
 
-  // Aufruf über die Kamera-App: index.html?a=001
+  // Aufruf über die Kamera-App: index.html?a=001 (iTunes) oder index.html?a=B0XXXXXXXX (Amazon)
   var param = new URLSearchParams(location.search).get('a');
   var direktUrl = param === null ? '' : urlZuNummer(param.trim());
 
@@ -454,6 +460,9 @@ abspielen</button>
 
   function nummerAus(text) {
     var n = text;
+    // QR-Code enthält direkt den Amazon-Link (.../getSampleTrack/a=B0XXXXXXXX)
+    var direkt = /getSampleTrack\/\??a=([0-9A-Z]{5,20})/i.exec(String(text));
+    if (direkt) return direkt[1].toUpperCase();
     try { n = new URL(text).searchParams.get('a') || ''; } catch (e) { /* kein Link: Text selbst prüfen */ }
     n = String(n).trim();
     return urlZuNummer(n) ? n : '';
