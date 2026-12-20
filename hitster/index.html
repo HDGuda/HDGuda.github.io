@@ -163,7 +163,10 @@
   .zweit:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   .zweit[hidden] { display: none; }
   .zweit:disabled { opacity: 0.45; cursor: not-allowed; }
-  .zweit.ganz { width: 100%; margin-top: 0.6rem; padding: 0.5rem 1rem; font-size: 1rem; }
+  .knopfzeile { display: flex; gap: 0.6rem; margin-top: 0.6rem; }
+  .knopfzeile .zweit { min-width: 0; padding: 0.5rem 0.6rem; font-size: 0.95rem; line-height: 1.15; }
+  .knopfzeile .replay { flex: 0 0 auto; padding-left: 1rem; padding-right: 1rem; }
+  .knopfzeile .ganz { flex: 1 1 auto; }
   @media (prefers-reduced-motion: reduce) {
     #knopf { transition: none; }
   }
@@ -183,7 +186,10 @@ abspielen</button>
     <label for="dauer"><span>Abspielzeit</span><output id="dauerAnzeige" for="dauer">2 Sekunden</output></label>
     <input id="dauer" type="range" min="1" max="5" step="1" value="2" aria-valuetext="2 Sekunden">
     <div class="skala" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-    <button id="ganzKnopf" class="zweit ganz" type="button" disabled>Gesamtes Sample abspielen</button>
+    <div class="knopfzeile">
+      <button id="replayKnopf" class="zweit replay" type="button" disabled>Replay</button>
+      <button id="ganzKnopf" class="zweit ganz" type="button" disabled>Gesamtes Sample</button>
+    </div>
   </div>
   <p id="hinweis" role="status" aria-live="polite"></p>
   <button id="scanKnopf" class="zweit" type="button" hidden>Karten scannen</button>
@@ -221,6 +227,7 @@ abspielen</button>
   var knopf    = document.getElementById('knopf');
   var scanKnopf = document.getElementById('scanKnopf');
   var ganzKnopf = document.getElementById('ganzKnopf');
+  var replayKnopf = document.getElementById('replayKnopf');
   var ring     = document.getElementById('fortschritt');
   var hinweis  = document.getElementById('hinweis');
   var reduziert = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -242,6 +249,18 @@ abspielen</button>
     regler.value = String(s);
     anzeige.textContent = text;
     regler.setAttribute('aria-valuetext', text);
+  }
+
+  // Liest den Regler und übernimmt eine geänderte Abspielzeit (inkl. Anzeige und Speicher).
+  // Wird bei jeder Reglerbewegung und zusätzlich direkt vor einem Replay aufgerufen.
+  function dauerUebernehmen() {
+    var sek = parseInt(regler.value, 10);
+    if (!(sek >= 1 && sek <= 5)) sek = Math.round(spielDauerMs / 1000);
+    if (sek * 1000 !== spielDauerMs) {
+      spielDauerMs = sek * 1000;
+      try { localStorage.setItem(SPEICHER_KEY, String(sek)); } catch (e) { /* egal */ }
+    }
+    dauerAnzeigen();
   }
 
   // Erkennt automatisch die Art des Links:
@@ -276,6 +295,7 @@ abspielen</button>
   function beschriften() {
     var aktiv = zustand === 'wartet' || zustand === 'spielt';
     ganzKnopf.disabled = !url || ganz;
+    replayKnopf.disabled = !url || aktiv;
     scheibe.classList.toggle('scannt', zustand === 'scannt');
     knopf.textContent = zustand === 'bereit' ? (direktUrl ? 'Song\nabspielen' : 'Karte\nscannen') : 'Stopp';
     knopf.disabled = zustand === 'bereit' && (listeFehlt || (!direktUrl && !kannScannen));
@@ -396,13 +416,15 @@ abspielen</button>
     }, START_FRIST_MS);
   }
 
-  // sofortGanz: ganzes Sample ohne Wartezeit (Knopf „Gesamtes Sample abspielen")
-  function starten(songUrl, sofortGanz) {
+  // art: 'ganz'   = ganzes Sample ohne Wartezeit (Knopf „Gesamtes Sample")
+  //      'replay' = kurzes Stück noch einmal ohne Wartezeit (Knopf „Replay")
+  //      sonst    = neu gescannter Song mit Wartezeit
+  function starten(songUrl, art) {
     hinweis.textContent = '';
     var mine = ++sitzung;
     url = songUrl;
-    ganz = !!sofortGanz;
-    verz = sofortGanz ? 0 : VERZOEGERUNG_MS;
+    ganz = art === 'ganz';
+    verz = art ? 0 : VERZOEGERUNG_MS;
     zustand = 'wartet';
     ausweichend = false;
     beschriften();
@@ -522,13 +544,22 @@ abspielen</button>
     }
   });
 
+  // Replay: den zuletzt gescannten Song noch einmal abspielen, und zwar mit der
+  // aktuell eingestellten Abspielzeit (vorher wird geprüft, ob der Regler geändert wurde).
+  replayKnopf.addEventListener('click', function () {
+    if (!url || zustand === 'wartet' || zustand === 'spielt') return;
+    dauerUebernehmen();
+    if (zustand === 'scannt') kameraStoppen();
+    starten(url, 'replay');
+  });
+
   // Erkennt niemand den Song: dasselbe Sample ganz anhören.
   // Läuft gerade das kurze Stück, geht es einfach weiter; sonst startet der zuletzt gespielte Song sofort.
   ganzKnopf.addEventListener('click', function () {
     if (zustand === 'wartet' || zustand === 'spielt') { ganz = true; beschriften(); return; }
     if (!url) return;
     if (zustand === 'scannt') kameraStoppen();
-    starten(url, true);
+    starten(url, 'ganz');
   });
 
   scanKnopf.addEventListener('click', function () {
@@ -556,11 +587,8 @@ abspielen</button>
     else if (!stream) kameraStarten();
   });
 
-  regler.addEventListener('input', function () {
-    spielDauerMs = parseInt(regler.value, 10) * 1000;
-    dauerAnzeigen();
-    try { localStorage.setItem(SPEICHER_KEY, String(spielDauerMs / 1000)); } catch (e) { /* egal */ }
-  });
+  regler.addEventListener('input', dauerUebernehmen);
+  regler.addEventListener('change', dauerUebernehmen);
 
   dauerAnzeigen();
   beschriften();
